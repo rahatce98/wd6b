@@ -59,6 +59,24 @@ var MAX = (function () {
 })();
 var FR = [], CUR = null, KQ = 'wd6b_host_q';
 
+/* v4.30 - ONE PASSCODE FOR THE WHOLE APP. Every page lives on its own Google
+   sub-address, so a passcode remembered by one page was invisible to the next
+   and each office page asked again. The host (one address) now keeps it: any
+   page the server unlocked tells the host, and every page the host opens gets
+   it on its link (?k=). A passcode the server refuses, or a lock from the
+   padlock, makes the host forget it. The RFI Generator's own passcode is kept
+   the same way and handed to the RFI pages when they start. */
+var HK = 'wd6b_host_key', HR = 'wd6b_host_rfipass';
+function hGet(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }
+function hSet(k, v) { try { if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); } catch (e) {} }
+function okKey(v) { return /^[A-Za-z0-9_-]{1,64}$/.test(v || ''); }
+function withKey(q) {
+  var k = hGet(HK);
+  q = q || '';
+  if (!k || /[?&](k|key)=/.test(q)) return q;
+  return q + (q.indexOf('?') >= 0 ? '&' : '?') + 'k=' + encodeURIComponent(k);
+}
+
 function strip(q) { return String(q || '').replace(/([?&])k=[^&]*&?/, '$1').replace(/[?&]$/, ''); }
 function keepQ(q) { try { sessionStorage.setItem(KQ, strip(q)); } catch (e) {} }
 function pageOf(q) {
@@ -93,6 +111,7 @@ function idle() {
 }
 
 function make(q, hidden) {
+  q = withKey(q);
   var f = document.createElement('iframe');
   f.className = 'pg'; f.title = 'WD6B Site Report'; f.setAttribute('allow', 'clipboard-write; fullscreen');
   var o = { f: f, key: keyOf(q), q: q, ready: false, used: Date.now() };
@@ -115,6 +134,7 @@ function show(o) {
   if (o.ready) idle(); else busy(NAMES[pageOf(o.q)]);
 }
 function open(q, push) {
+  q = withKey(q);
   keepQ(q);
   if (push) history.pushState({ q: q }, '', location.pathname);
   var k = keyOf(q), o = null;
@@ -138,12 +158,13 @@ function frameOf(src) {
    never goes past MAX, so a page already open is never pushed out by it. */
 var BGQ = [], BGT = 0, BGCUR = null;
 function slowNet() { var c = navigator.connection; return !!(c && (c.saveData || /(^|-)2g$/.test(c.effectiveType || ''))); }
-function have(q) { var k = keyOf(q); return FR.some(function (x) { return x.key === k; }); }
+function have(q) { var k = keyOf(withKey(q)); return FR.some(function (x) { return x.key === k; }); }
 function qOf(u) {
   if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec/.test(u || '')) return null;
   var q = u.indexOf('?') >= 0 ? u.slice(u.indexOf('?')) : '';
   /* the RFI Generator opens with a one-time ticket stamped on the tap - never early */
   if (/^rfigen/.test(pageOf(q)) || /[?&]t=/.test(q)) return null;
+  if (pageOf(q) === 'scope') return null;          /* Design vs As-Built is no longer in the menus */
   return q;
 }
 function bgPump() {
@@ -189,11 +210,17 @@ window.addEventListener('message', function (e) {
   /* a page says hello (or ready) - answer it, and that page is ready */
   if (d === 'WD6B_HELLO' || d === 'WD6B_READY') {
     try { e.source.postMessage('WD6B_HOST', '*'); } catch (x) {}
+    var rp = hGet(HR);
+    if (rp) { try { e.source.postMessage('WD6B_RFIPASS:' + rp, '*'); } catch (x) {} }
     var o = frameOf(e.source);
     if (o) { o.ready = true; if (o === CUR) { idle(); preload(); } if (o === BGCUR) { clearTimeout(BGT); BGT = setTimeout(bgPump, 300); } }
     return;
   }
   if (!/^https:\/\/[\w-]+(-\d+)?-script\.googleusercontent\.com$/.test(e.origin)) return;
+  if (typeof d === 'string' && d.indexOf('WD6B_KEY:') === 0) { var kk = d.slice(9); if (okKey(kk)) hSet(HK, kk); return; }
+  if (d === 'WD6B_KEY_BAD') { hSet(HK, ''); return; }
+  if (typeof d === 'string' && d.indexOf('WD6B_RFIPASS:') === 0) { var rr = d.slice(13); if (okKey(rr)) hSet(HR, rr); return; }
+  if (d === 'WD6B_RFIPASS_BAD') { hSet(HR, ''); return; }
   if (typeof d === 'string' && d.indexOf('WD6B_PRE:') === 0) { pressStart(qOf(d.slice(9))); return; }
   if (d && d.t === 'WD6B_PRELIST' && d.list && d.list.length) { bgAdd(d.list.slice(0, 20).map(qOf)); return; }
   if (typeof d === 'string' && d.indexOf('WD6B_GO:') === 0) {
