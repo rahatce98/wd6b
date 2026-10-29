@@ -47,7 +47,17 @@ var NAMES = { form: 'Entry Form', view: 'Daily Report', report: 'Daily Report', 
   rfiform: 'RFI Entry', rfientry: 'RFI Entry', rfidash: 'RFI Dashboard', rfidashboard: 'RFI Dashboard', rfigen: 'RFI Generator',
   rfigenerator: 'RFI Generator', sp: 'Site Scope', permit: 'Permission', cons: 'Consultant', item: 'Item Sheet', all: 'Overall',
   tgt: 'Target vs Achievement', calc: 'Calculator', ana: 'Analysis', scope: 'Design vs As-Built', nw: 'Site Scope' };
-var MAX = 5, FR = [], CUR = null, KQ = 'wd6b_host_q';
+/* v4.29: how many pages stay loaded depends on the device - a desktop keeps
+   every page, a phone as many as its memory comfortably holds */
+var MAX = (function () {
+  var mem = navigator.deviceMemory || 0, touch = ('ontouchstart' in window) || navigator.maxTouchPoints > 0;
+  if (!touch && window.innerWidth >= 900) return 16;
+  if (mem >= 6) return 12;
+  if (mem >= 4) return 9;
+  if (mem && mem < 3) return 5;
+  return 8;
+})();
+var FR = [], CUR = null, KQ = 'wd6b_host_q';
 
 function strip(q) { return String(q || '').replace(/([?&])k=[^&]*&?/, '$1').replace(/[?&]$/, ''); }
 function keepQ(q) { try { sessionStorage.setItem(KQ, strip(q)); } catch (e) {} }
@@ -121,6 +131,44 @@ function frameOf(src) {
   return null;
 }
 
+/* v4.29 - background loading, one page at a time so the phone and Google are
+   never flooded: the pages a page offers (its own menu links, exactly as a tap
+   would open them) are queued; the next starts when the previous is ready (or
+   after 7 s). Nothing loads on a data-saver / 2G connection, and the queue
+   never goes past MAX, so a page already open is never pushed out by it. */
+var BGQ = [], BGT = 0, BGCUR = null;
+function slowNet() { var c = navigator.connection; return !!(c && (c.saveData || /(^|-)2g$/.test(c.effectiveType || ''))); }
+function have(q) { var k = keyOf(q); return FR.some(function (x) { return x.key === k; }); }
+function qOf(u) {
+  if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec/.test(u || '')) return null;
+  var q = u.indexOf('?') >= 0 ? u.slice(u.indexOf('?')) : '';
+  /* the RFI Generator opens with a one-time ticket stamped on the tap - never early */
+  if (/^rfigen/.test(pageOf(q)) || /[?&]t=/.test(q)) return null;
+  return q;
+}
+function bgPump() {
+  if (BGCUR && !BGCUR.ready && Date.now() - BGCUR.at < 7000) { clearTimeout(BGT); BGT = setTimeout(bgPump, 800); return; }
+  BGCUR = null;
+  if (document.hidden || slowNet()) { clearTimeout(BGT); BGT = setTimeout(bgPump, 4000); return; }
+  while (BGQ.length && have(BGQ[0])) BGQ.shift();
+  if (!BGQ.length || FR.length >= MAX) return;
+  var o = make(BGQ.shift(), true); o.at = Date.now(); BGCUR = o;
+  clearTimeout(BGT); BGT = setTimeout(bgPump, 800);
+}
+function bgAdd(list, front) {
+  (list || []).forEach(function (q) {
+    if (q === null || have(q) || BGQ.indexOf(q) >= 0) return;
+    if (front) BGQ.unshift(q); else BGQ.push(q);
+  });
+  clearTimeout(BGT); BGT = setTimeout(bgPump, front ? 0 : 600);
+}
+/* a finger on a menu link: start that page now, ahead of the queue */
+function pressStart(q) {
+  if (q === null || have(q)) return;
+  if (FR.length >= MAX) return;          /* make() on the tap itself will evict as before */
+  make(q, true).at = Date.now();
+}
+
 /* the two pages used most, loaded quietly once the first page is up */
 var PRE = ['', '?p=view', '?p=rfiform'], PRE_DONE = false;
 function preload() {
@@ -142,10 +190,12 @@ window.addEventListener('message', function (e) {
   if (d === 'WD6B_HELLO' || d === 'WD6B_READY') {
     try { e.source.postMessage('WD6B_HOST', '*'); } catch (x) {}
     var o = frameOf(e.source);
-    if (o) { o.ready = true; if (o === CUR) { idle(); preload(); } }
+    if (o) { o.ready = true; if (o === CUR) { idle(); preload(); } if (o === BGCUR) { clearTimeout(BGT); BGT = setTimeout(bgPump, 300); } }
     return;
   }
   if (!/^https:\/\/[\w-]+(-\d+)?-script\.googleusercontent\.com$/.test(e.origin)) return;
+  if (typeof d === 'string' && d.indexOf('WD6B_PRE:') === 0) { pressStart(qOf(d.slice(9))); return; }
+  if (d && d.t === 'WD6B_PRELIST' && d.list && d.list.length) { bgAdd(d.list.slice(0, 20).map(qOf)); return; }
   if (typeof d === 'string' && d.indexOf('WD6B_GO:') === 0) {
     var u = d.slice(8);
     if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec/.test(u)) return;
