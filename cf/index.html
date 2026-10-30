@@ -77,6 +77,23 @@ function withKey(q) {
   return q + (q.indexOf('?') >= 0 ? '&' : '?') + 'k=' + encodeURIComponent(k);
 }
 
+/* v4.33 - ONE LOCK FOR THE WHOLE APP. Removing the passcode on any page
+   (WD6B_LOCKALL) forgets both passcodes here, marks the app locked, closes
+   every page held and opens the one in view again without a passcode; every
+   page that starts while the app is locked is told so (WD6B_LOCK) and forgets
+   the copy it kept, opening again locked if it had used it. Only a passcode
+   typed again (WD6B_UNLOCK / WD6B_RFIUNLOCK) lifts the lock. */
+var HL = 'wd6b_host_locked';
+function locked() { return hGet(HL) === '1'; }
+function stripT(q) { return strip(q).replace(/([?&])t=[^&]*&?/, '$1').replace(/[?&]$/, ''); }
+function restart(keepCur) {
+  var q = CUR ? stripT(CUR.q) : '';
+  FR.slice().forEach(function (x) { if (keepCur && x === CUR) return; x.f.remove(); FR.splice(FR.indexOf(x), 1); });
+  BGQ = []; BGCUR = null;
+  if (!keepCur) { CUR = null; open(q, false); }
+}
+function lockAll() { hSet(HK, ''); hSet(HR, ''); hSet(HL, '1'); restart(false); }
+var RL = {};
 function strip(q) { return String(q || '').replace(/([?&])k=[^&]*&?/, '$1').replace(/[?&]$/, ''); }
 function keepQ(q) { try { sessionStorage.setItem(KQ, strip(q)); } catch (e) {} }
 function pageOf(q) {
@@ -205,21 +222,45 @@ var Q0 = qs();
 history.replaceState({ q: Q0 }, '', location.pathname);
 open(Q0, false);
 
+/* another tab of the team page locked the app: this one follows */
+window.addEventListener('storage', function (e) { if (e.key === HL && e.newValue === '1') restart(false); });
+
 window.addEventListener('message', function (e) {
   var d = e.data;
   /* a page says hello (or ready) - answer it, and that page is ready */
   if (d === 'WD6B_HELLO' || d === 'WD6B_READY') {
+    if (locked()) { try { e.source.postMessage('WD6B_LOCK', '*'); } catch (x) {} }
     try { e.source.postMessage('WD6B_HOST', '*'); } catch (x) {}
-    var rp = hGet(HR);
+    var rp = locked() ? '' : (hGet(HR) || hGet(HK));
     if (rp) { try { e.source.postMessage('WD6B_RFIPASS:' + rp, '*'); } catch (x) {} }
     var o = frameOf(e.source);
     if (o) { o.ready = true; if (o === CUR) { idle(); preload(); } if (o === BGCUR) { clearTimeout(BGT); BGT = setTimeout(bgPump, 300); } }
     return;
   }
   if (!/^https:\/\/[\w-]+(-\d+)?-script\.googleusercontent\.com$/.test(e.origin)) return;
-  if (typeof d === 'string' && d.indexOf('WD6B_KEY:') === 0) { var kk = d.slice(9); if (okKey(kk)) hSet(HK, kk); return; }
+  if (d === 'WD6B_LOCKALL') { if (!locked() || hGet(HK) || hGet(HR)) lockAll(); return; }
+  if (typeof d === 'string' && d.indexOf('WD6B_UNLOCK:') === 0) { var uk = d.slice(12); if (okKey(uk)) { hSet(HK, uk); hSet(HL, ''); restart(true); } return; }
+  if (typeof d === 'string' && d.indexOf('WD6B_RFIUNLOCK:') === 0) { var ur = d.slice(15); hSet(HL, ''); if (okKey(ur)) hSet(HR, ur); restart(true); return; }
+  if (d === 'WD6B_RELOADME') {
+    var ro = frameOf(e.source); if (!ro) return;
+    var rk = ro.key, now = Date.now();
+    RL[rk] = (RL[rk] || []).filter(function (t) { return now - t < 30000; }); if (RL[rk].length >= 2) return; RL[rk].push(now);
+    var rq = stripT(ro.q), wasCur = ro === CUR;
+    ro.f.remove(); FR.splice(FR.indexOf(ro), 1);
+    if (wasCur) { CUR = null; open(rq, false); }
+    return;
+  }
+  if (typeof d === 'string' && d.indexOf('WD6B_KEY:') === 0) {
+    var kk = d.slice(9);
+    if (locked()) { try { e.source.postMessage('WD6B_LOCK', '*'); } catch (x) {} return; }
+    if (okKey(kk)) hSet(HK, kk); return;
+  }
   if (d === 'WD6B_KEY_BAD') { hSet(HK, ''); return; }
-  if (typeof d === 'string' && d.indexOf('WD6B_RFIPASS:') === 0) { var rr = d.slice(13); if (okKey(rr)) hSet(HR, rr); return; }
+  if (typeof d === 'string' && d.indexOf('WD6B_RFIPASS:') === 0) {
+    var rr = d.slice(13);
+    if (locked()) { try { e.source.postMessage('WD6B_LOCK', '*'); } catch (x) {} return; }
+    if (okKey(rr)) hSet(HR, rr); return;
+  }
   if (d === 'WD6B_RFIPASS_BAD') { hSet(HR, ''); return; }
   if (typeof d === 'string' && d.indexOf('WD6B_PRE:') === 0) { pressStart(qOf(d.slice(9))); return; }
   if (d && d.t === 'WD6B_PRELIST' && d.list && d.list.length) { bgAdd(d.list.slice(0, 20).map(qOf)); return; }
