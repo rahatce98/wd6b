@@ -89,7 +89,7 @@ function stripT(q) { return strip(q).replace(/([?&])t=[^&]*&?/, '$1').replace(/[
 function restart(keepCur) {
   var q = CUR ? stripT(CUR.q) : '';
   FR.slice().forEach(function (x) { if (keepCur && x === CUR) return; x.f.remove(); FR.splice(FR.indexOf(x), 1); });
-  BGQ = []; BGCUR = null;
+  BGQ = []; BGA = [];
   if (!keepCur) { CUR = null; open(q, false); }
 }
 function lockAll() { hSet(HK, ''); hSet(HR, ''); hSet(HL, '1'); restart(false); }
@@ -145,7 +145,14 @@ function make(q, hidden) {
   }
   return o;
 }
+/* v4.34: a page shown again from memory checks at once whether the data moved
+   since it was drawn, and redraws itself if so (WD6B_SHOWN) */
+function postDeep(w, m, d) {
+  try { w.postMessage(m, '*'); } catch (e) {}
+  if (d < 3) try { for (var i = 0; i < w.frames.length; i++) postDeep(w.frames[i], m, d + 1); } catch (e) {}
+}
 function show(o) {
+  if (CUR !== o && o.ready) postDeep(o.f.contentWindow, 'WD6B_SHOWN', 0);
   FR.forEach(function (x) { x.f.classList.toggle('on', x === o); });
   CUR = o; o.used = Date.now();
   if (o.ready) idle(); else busy(NAMES[pageOf(o.q)]);
@@ -173,7 +180,9 @@ function frameOf(src) {
    would open them) are queued; the next starts when the previous is ready (or
    after 7 s). Nothing loads on a data-saver / 2G connection, and the queue
    never goes past MAX, so a page already open is never pushed out by it. */
-var BGQ = [], BGT = 0, BGCUR = null;
+/* v4.34: two or three pages load side by side (a computer three, a phone two),
+   so the office pages further down the menu are ready by the time they are tapped */
+var BGQ = [], BGT = 0, BGA = [], BGN = MAX >= 12 ? 3 : 2;
 function slowNet() { var c = navigator.connection; return !!(c && (c.saveData || /(^|-)2g$/.test(c.effectiveType || ''))); }
 function have(q) { var k = keyOf(withKey(q)); return FR.some(function (x) { return x.key === k; }); }
 function qOf(u) {
@@ -185,13 +194,14 @@ function qOf(u) {
   return q;
 }
 function bgPump() {
-  if (BGCUR && !BGCUR.ready && Date.now() - BGCUR.at < 7000) { clearTimeout(BGT); BGT = setTimeout(bgPump, 800); return; }
-  BGCUR = null;
+  BGA = BGA.filter(function (o) { return FR.indexOf(o) >= 0 && !o.ready && Date.now() - o.at < 9000; });
   if (document.hidden || slowNet()) { clearTimeout(BGT); BGT = setTimeout(bgPump, 4000); return; }
-  while (BGQ.length && have(BGQ[0])) BGQ.shift();
-  if (!BGQ.length || FR.length >= MAX) return;
-  var o = make(BGQ.shift(), true); o.at = Date.now(); BGCUR = o;
-  clearTimeout(BGT); BGT = setTimeout(bgPump, 800);
+  while (BGA.length < BGN) {
+    while (BGQ.length && have(BGQ[0])) BGQ.shift();
+    if (!BGQ.length || FR.length >= MAX) break;
+    var o = make(BGQ.shift(), true); o.at = Date.now(); BGA.push(o);
+  }
+  if (BGA.length) { clearTimeout(BGT); BGT = setTimeout(bgPump, 800); }
 }
 function bgAdd(list, front) {
   (list || []).forEach(function (q) {
@@ -234,7 +244,7 @@ window.addEventListener('message', function (e) {
     var rp = locked() ? '' : (hGet(HR) || hGet(HK));
     if (rp) { try { e.source.postMessage('WD6B_RFIPASS:' + rp, '*'); } catch (x) {} }
     var o = frameOf(e.source);
-    if (o) { o.ready = true; if (o === CUR) { idle(); preload(); } if (o === BGCUR) { clearTimeout(BGT); BGT = setTimeout(bgPump, 300); } }
+    if (o) { o.ready = true; if (o === CUR) { idle(); preload(); } if (BGA.indexOf(o) >= 0) { clearTimeout(BGT); BGT = setTimeout(bgPump, 200); } }
     return;
   }
   if (!/^https:\/\/[\w-]+(-\d+)?-script\.googleusercontent\.com$/.test(e.origin)) return;
