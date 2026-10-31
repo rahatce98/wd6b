@@ -154,6 +154,8 @@ function postDeep(w, m, d) {
 function show(o) {
   if (CUR !== o && o.ready) postDeep(o.f.contentWindow, 'WD6B_SHOWN', 0);
   FR.forEach(function (x) { x.f.classList.toggle('on', x === o); });
+  /* v4.45: every other loaded page sleeps (no animation, no polling) until shown again */
+  FR.forEach(function (x) { if (x !== o && x.ready) postDeep(x.f.contentWindow, 'WD6B_AWAY', 0); });
   CUR = o; o.used = Date.now();
   if (o.ready) idle(); else busy(NAMES[pageOf(o.q)]);
 }
@@ -183,6 +185,10 @@ function frameOf(src) {
 /* v4.34: two or three pages load side by side (a computer three, a phone two),
    so the office pages further down the menu are ready by the time they are tapped */
 var BGQ = [], BGT = 0, BGA = [], BGN = MAX >= 12 ? 3 : 2;
+/* v4.45: a phone loads one page at a time in the background, and none while somebody types */
+if (('ontouchstart' in window) || navigator.maxTouchPoints > 0) BGN = Math.min(BGN, 1);
+var BUSYT = 0;
+function typingNow() { return Date.now() - BUSYT < 5000; }
 function slowNet() { var c = navigator.connection; return !!(c && (c.saveData || /(^|-)2g$/.test(c.effectiveType || ''))); }
 function have(q) { var k = keyOf(withKey(q)); return FR.some(function (x) { return x.key === k; }); }
 function qOf(u) {
@@ -196,6 +202,7 @@ function qOf(u) {
 function bgPump() {
   BGA = BGA.filter(function (o) { return FR.indexOf(o) >= 0 && !o.ready && Date.now() - o.at < 9000; });
   if (document.hidden || slowNet()) { clearTimeout(BGT); BGT = setTimeout(bgPump, 4000); return; }
+  if (typingNow()) { clearTimeout(BGT); BGT = setTimeout(bgPump, 5050 - (Date.now() - BUSYT)); return; }
   while (BGA.length < BGN) {
     while (BGQ.length && have(BGQ[0])) BGQ.shift();
     if (!BGQ.length || FR.length >= MAX) break;
@@ -222,7 +229,8 @@ var PRE = ['', '?p=view', '?p=rfiform'], PRE_DONE = false;
 function preload() {
   if (PRE_DONE) return; PRE_DONE = true;
   var list = PRE.filter(function (q) { var k = keyOf(q); return !FR.some(function (x) { return x.key === k || x.key === k + '|k'; }); });
-  list.forEach(function (q, i) { setTimeout(function () {
+  list.forEach(function (q, i) { setTimeout(function go() {
+    if (typingNow()) { setTimeout(go, 5050 - (Date.now() - BUSYT)); return; }
     var k = keyOf(q);
     if (!FR.some(function (x) { return x.key === k || x.key === k + '|k'; })) make(q, true);
   }, 2500 + i * 4000); });
@@ -244,10 +252,12 @@ window.addEventListener('message', function (e) {
     var rp = locked() ? '' : (hGet(HR) || hGet(HK));
     if (rp) { try { e.source.postMessage('WD6B_RFIPASS:' + rp, '*'); } catch (x) {} }
     var o = frameOf(e.source);
+    if (o && o !== CUR) [0, 1500, 5000].forEach(function (ms) { setTimeout(function () { if (o !== CUR && FR.indexOf(o) >= 0) postDeep(o.f.contentWindow, 'WD6B_AWAY', 0); }, ms); });
     if (o) { o.ready = true; if (o === CUR) { idle(); preload(); } if (BGA.indexOf(o) >= 0) { clearTimeout(BGT); BGT = setTimeout(bgPump, 200); } }
     return;
   }
   if (!/^https:\/\/[\w-]+(-\d+)?-script\.googleusercontent\.com$/.test(e.origin)) return;
+  if (d === 'WD6B_BUSY') { BUSYT = Date.now(); return; }
   if (d === 'WD6B_LOCKALL') { if (!locked() || hGet(HK) || hGet(HR)) lockAll(); return; }
   if (typeof d === 'string' && d.indexOf('WD6B_UNLOCK:') === 0) { var uk = d.slice(12); if (okKey(uk)) { hSet(HK, uk); hSet(HL, ''); restart(true); } return; }
   if (typeof d === 'string' && d.indexOf('WD6B_RFIUNLOCK:') === 0) { var ur = d.slice(15); hSet(HL, ''); if (okKey(ur)) hSet(HR, ur); restart(true); return; }
