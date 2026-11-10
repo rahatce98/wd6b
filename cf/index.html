@@ -49,8 +49,22 @@ var NAMES = { form: 'Progress Entry', view: 'Daily Report', report: 'Daily Repor
   tgt: 'Target vs Achievement', calc: 'Calculator', ana: 'Analysis', scope: 'Design vs As-Built', nw: 'Site Scope' };
 /* v4.29: how many pages stay loaded depends on the device - a desktop keeps
    every page, a phone as many as its memory comfortably holds */
+/* v4.49 - BUDGET PHONES. On a phone with little memory every page held in the
+   background shares the one small processor with the page being typed in, and
+   loading the next page in the background froze the typing for seconds (keys
+   and taps then arrived late, "by themselves"). Such a phone (touch, 4 GB or
+   less / 4 cores or less) now keeps only 2-3 pages and loads NOTHING in the
+   background - a page loads when it is tapped. Drafts are kept on the phone as
+   before, so a page that had to be let go comes back with what was typed. */
+var LOWEND = (function () {
+  var mem = navigator.deviceMemory || 0, cpu = navigator.hardwareConcurrency || 0,
+      touch = ('ontouchstart' in window) || navigator.maxTouchPoints > 0, low = touch && ((mem && mem <= 4) || (cpu && cpu <= 4));
+  try { var f = localStorage.getItem('wd6b_low'); if (f === '1') low = true; else if (f === '0') low = false; } catch (e) {}
+  return !!low;
+})();
 var MAX = (function () {
   var mem = navigator.deviceMemory || 0, touch = ('ontouchstart' in window) || navigator.maxTouchPoints > 0;
+  if (LOWEND) return (mem && mem <= 2) ? 2 : 3;
   if (!touch && window.innerWidth >= 900) return 16;
   if (mem >= 6) return 12;
   if (mem >= 4) return 9;
@@ -58,6 +72,7 @@ var MAX = (function () {
   return 8;
 })();
 var FR = [], CUR = null, KQ = 'wd6b_host_q';
+var ENTRYP = { form: 1, rfiform: 1, rfientry: 1 };
 
 /* v4.30 - ONE PASSCODE FOR THE WHOLE APP. Every page lives on its own Google
    sub-address, so a passcode remembered by one page was invisible to the next
@@ -139,7 +154,9 @@ function make(q, hidden) {
   /* keep at most MAX pages: the least recently used one (never the one in view) goes */
   while (FR.length > MAX) {
     var old = null;
-    FR.forEach(function (x) { if (x !== CUR && x !== o && (!old || x.used < old.used)) old = x; });
+    /* v4.49: an entry form (something may be typed in it) is the last to go */
+    FR.forEach(function (x) { if (x !== CUR && x !== o && !ENTRYP[pageOf(x.q)] && (!old || x.used < old.used)) old = x; });
+    if (!old) FR.forEach(function (x) { if (x !== CUR && x !== o && (!old || x.used < old.used)) old = x; });
     if (!old) break;
     old.f.remove(); FR.splice(FR.indexOf(old), 1);
   }
@@ -187,8 +204,11 @@ function frameOf(src) {
 var BGQ = [], BGT = 0, BGA = [], BGN = MAX >= 12 ? 3 : 2;
 /* v4.45: a phone loads one page at a time in the background, and none while somebody types */
 if (('ontouchstart' in window) || navigator.maxTouchPoints > 0) BGN = Math.min(BGN, 1);
+if (LOWEND) BGN = 0;                     /* v4.49: a budget phone loads nothing in the background */
 var BUSYT = 0;
-function typingNow() { return Date.now() - BUSYT < 5000; }
+/* v4.49: on any phone the background waits 20 s after the last key (was 5 s) - reading the next figure off a paper is not "finished typing" */
+var TYPE_MS = (('ontouchstart' in window) || navigator.maxTouchPoints > 0) ? 20000 : 5000;
+function typingNow() { return Date.now() - BUSYT < TYPE_MS; }
 function slowNet() { var c = navigator.connection; return !!(c && (c.saveData || /(^|-)2g$/.test(c.effectiveType || ''))); }
 function have(q) { var k = keyOf(withKey(q)); return FR.some(function (x) { return x.key === k; }); }
 function qOf(u) {
@@ -202,7 +222,7 @@ function qOf(u) {
 function bgPump() {
   BGA = BGA.filter(function (o) { return FR.indexOf(o) >= 0 && !o.ready && Date.now() - o.at < 9000; });
   if (document.hidden || slowNet()) { clearTimeout(BGT); BGT = setTimeout(bgPump, 4000); return; }
-  if (typingNow()) { clearTimeout(BGT); BGT = setTimeout(bgPump, 5050 - (Date.now() - BUSYT)); return; }
+  if (typingNow()) { clearTimeout(BGT); BGT = setTimeout(bgPump, TYPE_MS + 50 - (Date.now() - BUSYT)); return; }
   while (BGA.length < BGN) {
     while (BGQ.length && have(BGQ[0])) BGQ.shift();
     if (!BGQ.length || FR.length >= MAX) break;
@@ -211,6 +231,7 @@ function bgPump() {
   if (BGA.length) { clearTimeout(BGT); BGT = setTimeout(bgPump, 800); }
 }
 function bgAdd(list, front) {
+  if (LOWEND) return;                    /* v4.49 */
   (list || []).forEach(function (q) {
     if (q === null || have(q) || BGQ.indexOf(q) >= 0) return;
     if (front) BGQ.unshift(q); else BGQ.push(q);
@@ -228,9 +249,10 @@ function pressStart(q) {
 var PRE = ['', '?p=view', '?p=rfiform'], PRE_DONE = false;
 function preload() {
   if (PRE_DONE) return; PRE_DONE = true;
+  if (LOWEND) return;                    /* v4.49 */
   var list = PRE.filter(function (q) { var k = keyOf(q); return !FR.some(function (x) { return x.key === k || x.key === k + '|k'; }); });
   list.forEach(function (q, i) { setTimeout(function go() {
-    if (typingNow()) { setTimeout(go, 5050 - (Date.now() - BUSYT)); return; }
+    if (typingNow()) { setTimeout(go, TYPE_MS + 50 - (Date.now() - BUSYT)); return; }
     var k = keyOf(q);
     if (!FR.some(function (x) { return x.key === k || x.key === k + '|k'; })) make(q, true);
   }, 2500 + i * 4000); });
