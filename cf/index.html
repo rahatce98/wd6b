@@ -43,10 +43,10 @@
    The app's protocol: told WD6B_HOST, asks WD6B_GO:<url> to change page,
    WD6B_FILE to have a download saved here. */
 var APP = 'https://script.google.com/macros/s/AKfycbx_Aj8vyxGF6YvBd3nqY_ywc_zAmt46O9mh1V32P4_sXSvYzfxRrBBQw3-0FUQDGkXJ/exec';
-var NAMES = { form: 'Progress Entry', view: 'Daily Report', report: 'Daily Report', reg: 'Progress Correction', register: 'Progress Correction',
-  rfiform: 'RFI Entry', rfientry: 'RFI Entry', rfidash: 'RFI Dashboard', rfidashboard: 'RFI Dashboard', rfigen: 'RFI Generator',
-  rfigenerator: 'RFI Generator', sp: 'Site Scope', permit: 'Permission', cons: 'Consultant', item: 'Item Sheet', all: 'Overall',
-  tgt: 'Target vs Achievement', calc: 'Calculator', ana: 'Analysis', scope: 'Design vs As-Built', nw: 'Site Scope' };
+var NAMES = { form: 'Progress Entry', view: 'Report', report: 'Report', reg: 'Progress Correction', register: 'Progress Correction',
+  rfiform: 'RFI Entry', rfientry: 'RFI Entry', rfidash: 'RFI Dashboard', rfidashboard: 'RFI Dashboard', rfigen: 'RFI Dashboard',
+  rfigenerator: 'RFI Dashboard', sp: 'Work Scope', permit: 'Permission', cons: 'Consultant', item: 'Item Sheet', all: 'Overall',
+  tgt: 'Target vs Achievement', calc: 'Calculator', ana: 'Analysis', scope: 'Design vs As-Built', nw: 'Work Scope' };
 /* v4.29: how many pages stay loaded depends on the device - a desktop keeps
    every page, a phone as many as its memory comfortably holds */
 /* v4.49 - BUDGET PHONES. On a phone with little memory every page held in the
@@ -87,7 +87,7 @@ function hSet(k, v) { try { if (v) localStorage.setItem(k, v); else localStorage
 function okKey(v) { return /^[A-Za-z0-9_-]{1,64}$/.test(v || ''); }
 function withKey(q) {
   var k = hGet(HK);
-  q = q || '';
+  q = (q || '').replace(/([?&](?:p|page)=)rfidash(?:board)?(?=&|$)/, '$1rfigen');   /* v4.65: one RFI page */
   if (!k || /[?&](k|key)=/.test(q)) return q;
   return q + (q.indexOf('?') >= 0 ? '&' : '?') + 'k=' + encodeURIComponent(k);
 }
@@ -215,7 +215,9 @@ function qOf(u) {
   if (!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec/.test(u || '')) return null;
   var q = u.indexOf('?') >= 0 ? u.slice(u.indexOf('?')) : '';
   /* the RFI Generator opens with a one-time ticket stamped on the tap - never early */
-  if (/^rfigen/.test(pageOf(q)) || /[?&]t=/.test(q)) return null;
+  /* v4.72: the RFI page opens with the passcode alone now - preload it too (a tap ticket is dropped) */
+  q = q.replace(/([?&])t=[^&]*&?/, '$1').replace(/[?&]$/, '');
+  if (/[?&]t=/.test(q)) return null;
   if (pageOf(q) === 'scope') return null;          /* Design vs As-Built is no longer in the menus */
   return q;
 }
