@@ -305,6 +305,21 @@ window.addEventListener('message', function (e) {
   }
   if (d === 'WD6B_RFIPASS_BAD') { hSet(HR, ''); return; }
   if (typeof d === 'string' && d.indexOf('WD6B_PRE:') === 0) { pressStart(qOf(d.slice(9))); return; }
+  /* v4.60: the Daily Report asks for the Item Sheet / Consultant file of the same dates - that page
+     (kept or loaded in the background) builds it and sends the bytes back as WD6B_FILE */
+  if (d && d.t === 'WD6B_EXPTO' && /^\?p=(item|cons)$/.test(d.q || '') && d.msg) {
+    var xo = null, xk = keyOf(withKey(d.q));
+    FR.forEach(function (x) { if (x.key === xk) xo = x; });
+    if (!xo) xo = make(d.q, true);
+    xo.used = Date.now();
+    var xm = d.msg, tries = 0;
+    (function send() {
+      if (FR.indexOf(xo) < 0) return;
+      if (xo.ready) { postDeep(xo.f.contentWindow, xm, 0); return; }
+      if (++tries < 120) setTimeout(send, 500);
+    })();
+    return;
+  }
   if (d && d.t === 'WD6B_PRELIST' && d.list && d.list.length) { bgAdd(d.list.slice(0, 20).map(qOf)); return; }
   if (typeof d === 'string' && d.indexOf('WD6B_GO:') === 0) {
     var u = d.slice(8);
