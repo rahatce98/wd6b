@@ -64,7 +64,7 @@ var LOWEND = (function () {
 })();
 var MAX = (function () {
   var mem = navigator.deviceMemory || 0, touch = ('ontouchstart' in window) || navigator.maxTouchPoints > 0;
-  if (LOWEND) return (mem && mem <= 2) ? 2 : 3;
+  if (LOWEND) return (mem && mem <= 2) ? 3 : 4;   /* v4.79: the 4 main pages stay loaded */
   if (!touch && window.innerWidth >= 900) return 16;
   if (mem >= 6) return 12;
   if (mem >= 4) return 9;
@@ -73,6 +73,8 @@ var MAX = (function () {
 })();
 var FR = [], CUR = null, KQ = 'wd6b_host_q';
 var ENTRYP = { form: 1, rfiform: 1, rfientry: 1 };
+/* v4.79: the 4 pages used most - loaded once, kept loaded, the last to be let go */
+var MAINP = { form: 1, view: 1, report: 1, rfiform: 1, rfientry: 1, rfigen: 1, rfidash: 1 };
 
 /* v4.30 - ONE PASSCODE FOR THE WHOLE APP. Every page lives on its own Google
    sub-address, so a passcode remembered by one page was invisible to the next
@@ -155,7 +157,8 @@ function make(q, hidden) {
   while (FR.length > MAX) {
     var old = null;
     /* v4.49: an entry form (something may be typed in it) is the last to go */
-    FR.forEach(function (x) { if (x !== CUR && x !== o && !ENTRYP[pageOf(x.q)] && (!old || x.used < old.used)) old = x; });
+    FR.forEach(function (x) { if (x !== CUR && x !== o && !MAINP[pageOf(x.q)] && (!old || x.used < old.used)) old = x; });
+    if (!old) FR.forEach(function (x) { if (x !== CUR && x !== o && !ENTRYP[pageOf(x.q)] && (!old || x.used < old.used)) old = x; });
     if (!old) FR.forEach(function (x) { if (x !== CUR && x !== o && (!old || x.used < old.used)) old = x; });
     if (!old) break;
     old.f.remove(); FR.splice(FR.indexOf(old), 1);
@@ -248,16 +251,16 @@ function pressStart(q) {
 }
 
 /* the two pages used most, loaded quietly once the first page is up */
-var PRE = ['', '?p=view', '?p=rfiform'], PRE_DONE = false;
+var PRE = ['', '?p=view', '?p=rfiform', '?p=rfigen'], PRE_DONE = false;
 function preload() {
   if (PRE_DONE) return; PRE_DONE = true;
-  if (LOWEND) return;                    /* v4.49 */
+  /* v4.79: a budget phone loads the 4 main pages too, one by one and slower (hidden pages sleep) */
   var list = PRE.filter(function (q) { var k = keyOf(q); return !FR.some(function (x) { return x.key === k || x.key === k + '|k'; }); });
   list.forEach(function (q, i) { setTimeout(function go() {
     if (typingNow()) { setTimeout(go, TYPE_MS + 50 - (Date.now() - BUSYT)); return; }
     var k = keyOf(q);
     if (!FR.some(function (x) { return x.key === k || x.key === k + '|k'; })) make(q, true);
-  }, 2500 + i * 4000); });
+  }, (LOWEND ? 6000 : 2500) + i * (LOWEND ? 7000 : 4000)); });
 }
 
 var Q0 = qs();
@@ -288,7 +291,7 @@ window.addEventListener('message', function (e) {
   if (d === 'WD6B_RELOADME') {
     var ro = frameOf(e.source); if (!ro) return;
     var rk = ro.key, now = Date.now();
-    RL[rk] = (RL[rk] || []).filter(function (t) { return now - t < 30000; }); if (RL[rk].length >= 2) return; RL[rk].push(now);
+    RL[rk] = (RL[rk] || []).filter(function (t) { return now - t < 120000; }); if (RL[rk].length >= 1) return; RL[rk].push(now);
     var rq = stripT(ro.q), wasCur = ro === CUR;
     ro.f.remove(); FR.splice(FR.indexOf(ro), 1);
     if (wasCur) { CUR = null; open(rq, false); }
@@ -330,7 +333,17 @@ window.addEventListener('message', function (e) {
     open(q, true);
     return;
   }
-  if (d && d.t === 'WD6B_FILE' && d.name && (d.buf || d.b64)) {
+  /* v4.90: several files at once are saved one after another (1.2 s apart) so the phone keeps them all */
+  if (d && d.t === 'WD6B_FILE' && d.name && (d.buf || d.b64)) { SQ.push(d); if (SQ.length === 1) sq(); }
+});
+var SQ = [];
+function sq() {
+  var d = SQ[0]; if (!d) return;
+  try { saveOne(d); } catch (x) {}
+  setTimeout(function () { SQ.shift(); sq(); }, 1200);
+}
+function saveOne(d) {
+  {
     var part = d.buf;
     if (!part) { var bin = atob(d.b64); part = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) part[i] = bin.charCodeAt(i); }
     var url = URL.createObjectURL(new Blob([part], { type: d.mime || 'application/octet-stream' }));
@@ -338,7 +351,7 @@ window.addEventListener('message', function (e) {
     document.body.appendChild(l); l.click(); l.remove();
     setTimeout(function () { URL.revokeObjectURL(url); }, 30000);
   }
-});
+}
 window.addEventListener('popstate', function (ev) {
   var q = (ev.state && typeof ev.state.q === 'string') ? ev.state.q : qs();
   open(q, false);
